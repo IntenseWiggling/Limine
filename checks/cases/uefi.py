@@ -80,8 +80,9 @@ def uefi_bli_loader_variables(t):
     t.expect_eq(var_text(r, 'LoaderEntrySelected'), 'Dir.Probe', '[spec] LoaderEntrySelected: the entry booted')
     t.expect_eq(var_text(r, 'LoaderInfo'), f'Limine {limine_version(t.env)}', '[intent] LoaderInfo')
     features = var_data(r, 'LoaderFeatures')
-    t.expect_eq(features and struct.unpack('<Q', features)[0], 0b10000000011111,
-                '[intent] LoaderFeatures: timeouts, entries, one-shots, boot counting and menu-disabled')
+    t.expect_eq(features and struct.unpack('<Q', features)[0], 0b10000010000000011111,
+                '[intent] LoaderFeatures: timeouts, entries, one-shots, boot counting, menu-disabled and '
+                'preferred entries')
 
 
 def var(name, value):

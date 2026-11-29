@@ -5,7 +5,7 @@ import subprocess
 
 from harness.api import check
 from harness.env import SRCDIR
-from harness.efivars import LOADER
+from harness.efivars import LOADER, utf16z
 from harness.media import HostFile, Tree, fat_names, file_bytes
 from harness.ports import Drive, UEFI_PORTS
 from harness.report import Report, unescape
@@ -245,3 +245,47 @@ def bootcount_bad_entry_not_remembered(t):
         m, _ = uefi_boot(t, config, [last], files=files)
         t.expect_eq(booted_cmdline(t, m), expect, f'the entry booted with {remembered} remembered')
         m.stop()
+
+
+def var(name, value):
+    return (name, LOADER, utf16z(value))
+
+
+@check(ports=UEFI_PORTS, tags=['bootcount', 'menu'])
+def bootcount_preferred_entry(t):
+    """[spec] A preferred entry, from preferred_entry or else from
+    LoaderEntryPreferred, is selected ahead of the default one unless its
+    file has no tries left; the default entry, from default_entry or else
+    from LoaderEntryDefault, is selected even so, as is LoaderEntryOneShot's,
+    ahead of both. [intent] preferred_entry set keeps LoaderEntryPreferred
+    from being read, as default_entry does LoaderEntryDefault."""
+    menu = kernel_entry('A') + kernel_entry('B') + kernel_entry('C')
+    files = counted_kernels(t, a='a+0-3.elf', b='b.elf', c='c.elf')
+    preferred, default, oneshot = 'LoaderEntryPreferred', 'LoaderEntryDefault', 'LoaderEntryOneShot'
+    for globals_, variables, expect in (
+            ('preferred_entry: 3\n', [], 'c'),
+            ('preferred_entry: C\n', [], 'c'),
+            ('preferred_entry: 3\ndefault_entry: 2\n', [], 'c'),
+            ('preferred_entry: 1\n', [], 'b'),
+            ('preferred_entry: 1\ndefault_entry: 3\n', [], 'c'),
+            ('preferred_entry: 9\n', [], 'b'),
+            ('', [var(preferred, 'C')], 'c'),
+            ('default_entry: 2\n', [var(preferred, 'C')], 'c'),
+            ('', [var(preferred, 'C'), var(default, 'B')], 'c'),
+            ('', [var(preferred, 'A')], 'b'),
+            ('', [var(preferred, 'A'), var(default, 'C')], 'c'),
+            ('', [var(preferred, 'Nope'), var(default, 'C')], 'c'),
+            ('preferred_entry: 2\n', [var(preferred, 'C')], 'b'),
+            ('preferred_entry: 1\n', [var(preferred, 'C')], 'b'),
+            ('default_entry: 1\n', [], 'a'),
+            ('', [var(default, 'A')], 'a'),
+            ('preferred_entry: 3\n', [var(oneshot, 'A')], 'a')):
+        m, disk = uefi_boot(t, 'timeout: 0\n' + globals_ + menu, variables, files=files)
+        what = f'{globals_!r} and {[(name, data.decode("utf-16-le")) for name, _, data in variables]}'
+        t.expect_eq(booted_cmdline(t, m), expect, f'the entry booted with {what}')
+        left = stored(m)
+        if any(name == preferred for name, _, _ in variables):
+            t.check((preferred, LOADER) in left, f'[spec] {preferred} kept')
+        t.check(('a+0-4.elf' if expect == 'a' else 'a+0-3.elf') in fat_names(disk, '/boot'),
+                f'only the file booted is counted, with {what}')
+

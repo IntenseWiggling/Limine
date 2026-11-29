@@ -100,7 +100,8 @@ void init_bli(void) {
                         (1 << 2) | // Default entry control
                         (1 << 3) | // Oneshot entry control
                         (1 << 4) | // Boot counting
-                        (1 << 13); // menu-disabled support
+                        (1 << 13) | // menu-disabled support
+                        (1 << 19); // Preferred entry control
     gRT->set_variable(L"LoaderFeatures",
             &bli_vendor_guid,
             EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
@@ -271,6 +272,10 @@ static bool handle_entry(wchar_t *variable, bool erase, char *path, size_t buf_s
 
 bool bli_get_default_entry(char *path, size_t buf_size) {
     return handle_entry(L"LoaderEntryDefault", false, path, buf_size);
+}
+
+bool bli_get_preferred_entry(char *path, size_t buf_size) {
+    return handle_entry(L"LoaderEntryPreferred", false, path, buf_size);
 }
 
 bool bli_get_oneshot_entry(char *path, size_t buf_size) {

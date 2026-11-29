@@ -379,6 +379,27 @@ def config_default_entry(t):
         m.stop()
 
 
+@check(ports=ALL_PORTS, tags=['config'])
+def config_preferred_entry(t):
+    """preferred_entry, by index or by path, is selected ahead of
+    default_entry; one naming nothing bootable leaves default_entry to
+    apply, and autoboot on."""
+    cases = [
+        ('3', 'same 0'),
+        ('Directory/Inside', 'directory/inside'),
+        ('Same#1', 'same 1'),
+        ('0', 'first'),
+        ('9', 'first'),
+        ('Nope', 'first'),
+        ('Directory', 'first'),
+    ]
+    for preferred, want in cases:
+        config = tree_config('1').replace('default_entry', f'preferred_entry: {preferred}\ndefault_entry')
+        cmdline, m = boot_config(t, config)
+        t.expect_eq(cmdline, want, f'preferred_entry: {preferred}')
+        m.stop()
+
+
 def wait_menu(t, m, timeout=30):
     """Wait for the boot menu, keyboard help and all, on the screen."""
     return t.wait_text(m, 'ARROWS', timeout)

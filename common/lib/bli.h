@@ -17,6 +17,7 @@ void bli_entries_publish(void);
 void bli_set_selected_entry(const char *path);
 void bli_set_boot_count_path(const uint16_t *path);
 bool bli_get_default_entry(char *path, size_t buf_size);
+bool bli_get_preferred_entry(char *path, size_t buf_size);
 bool bli_get_oneshot_entry(char *path, size_t buf_size);
 
 #endif

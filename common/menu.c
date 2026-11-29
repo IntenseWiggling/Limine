@@ -985,7 +985,6 @@ static inline bool should_skip_entry(struct menu_entry *entry) {
     return false;
 }
 
-#if defined(UEFI)
 // Whether the file the entry boots has counters giving it no tries left.
 static bool entry_is_bad(struct menu_entry *entry) {
     if (entry->sub != NULL) {
@@ -1001,6 +1000,7 @@ static bool entry_is_bad(struct menu_entry *entry) {
     return path != NULL && bootcount_is_bad(path);
 }
 
+#if defined(UEFI)
 static struct menu_entry *first_good_entry(struct menu_entry *node) {
     for (; node != NULL; node = node->next) {
         if (should_skip_entry(node)) {
@@ -1377,6 +1377,16 @@ static bool find_entry_by_path(const char *path, struct menu_entry *current_entr
 
     pmm_free(comp_name, strlen(comp_name) + 1);
     return ret;
+}
+
+// An entry is given by its 1-based index or by its path.
+static bool is_entry_index(const char *str) {
+    for (const char *p = str; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+    }
+    return true;
 }
 
 #if defined(UEFI)
@@ -2013,20 +2023,61 @@ noreturn void _menu(bool first_run) {
     }
 #endif
 
+    // A preferred entry that cannot be booted, or whose file has no tries
+    // left, is as good as not set: the default entry is the one to stand in.
+    if (!has_entry) {
+        struct menu_entry *preferred = NULL;
+        size_t preferred_index = 0;
+        char preferred_path[MENU_PATH_MAX];
+        bool by_index = false;
+
+        char *preferred_entry = config_get_value(NULL, 0, "PREFERRED_ENTRY");
+        if (preferred_entry != NULL) {
+            // Copied as config_get_value() is called again before its use.
+            size_t len = strlen(preferred_entry);
+            if (len >= sizeof(preferred_path)) {
+                len = sizeof(preferred_path) - 1;
+            }
+            memcpy(preferred_path, preferred_entry, len);
+            preferred_path[len] = '\0';
+
+            by_index = is_entry_index(preferred_path);
+            if (by_index) {
+                preferred_index = strtoui(preferred_path, NULL, 10);
+                if (preferred_index != 0) {
+                    preferred_index--;
+                    print_tree(0, 0, NULL, 0, 0, preferred_index, menu_tree, &preferred, NULL, NULL);
+                }
+            } else {
+                find_entry_by_path(preferred_path, menu_tree, 0, &preferred, NULL, false);
+            }
+#if defined(UEFI)
+        } else {
+            char id[MENU_PATH_MAX];
+            if (bli_get_preferred_entry(id, MENU_PATH_MAX)) {
+                preferred = bli_id_to_entry(menu_tree, id);
+                size_t pos = 0;
+                get_entry_path(preferred, preferred_path, sizeof(preferred_path), &pos);
+            }
+#endif
+        }
+
+        if (preferred != NULL && preferred->sub == NULL && !entry_is_bad(preferred)) {
+            if (!by_index) {
+                find_entry_by_path(preferred_path, menu_tree, 0, &preferred, &preferred_index, true);
+            }
+            selected_entry = preferred_index;
+            has_entry = true;
+        }
+    }
+
     if (!has_entry) {
         char *default_entry = config_get_value(NULL, 0, "DEFAULT_ENTRY");
         if (default_entry != NULL) {
             // A present but unusable value still counts as set, so
             // LoaderEntryDefault cannot stand in for it.
             has_entry = true;
-            bool is_index = true;
-            for (const char *p = default_entry; *p != '\0'; p++) {
-                if (*p < '0' || *p > '9') {
-                    is_index = false;
-                    break;
-                }
-            }
-            if (is_index) {
+            if (is_entry_index(default_entry)) {
                 selected_entry = strtoui(default_entry, NULL, 10);
                 // Indices are 1-based, so 0 names no entry.
                 if (selected_entry == 0) {
