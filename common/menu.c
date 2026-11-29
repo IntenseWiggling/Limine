@@ -5,6 +5,7 @@
 #include <config.h>
 #include <menu.h>
 #include <lib/bli.h>
+#include <lib/bootcount.h>
 #include <lib/print.h>
 #include <lib/misc.h>
 #include <lib/libc.h>
@@ -983,6 +984,42 @@ static inline bool should_skip_entry(struct menu_entry *entry) {
     entry->skipped_computed = true;
     return false;
 }
+
+#if defined(UEFI)
+// Whether the file the entry boots has counters giving it no tries left.
+static bool entry_is_bad(struct menu_entry *entry) {
+    if (entry->sub != NULL) {
+        return false;
+    }
+    char *path = config_get_value(entry->body, 0, "PATH");
+    if (path == NULL) {
+        path = config_get_value(entry->body, 0, "KERNEL_PATH");
+    }
+    if (path == NULL) {
+        path = config_get_value(entry->body, 0, "IMAGE_PATH");
+    }
+    return path != NULL && bootcount_is_bad(path);
+}
+
+static struct menu_entry *first_good_entry(struct menu_entry *node) {
+    for (; node != NULL; node = node->next) {
+        if (should_skip_entry(node)) {
+            continue;
+        }
+        if (node->sub != NULL) {
+            struct menu_entry *found = first_good_entry(node->sub);
+            if (found != NULL) {
+                return found;
+            }
+            continue;
+        }
+        if (!entry_is_bad(node)) {
+            return node;
+        }
+    }
+    return NULL;
+}
+#endif
 
 // Count visible (non-skipped) entries in a subtree, respecting expansion state.
 static size_t count_visible_entries(struct menu_entry *entry) {
@@ -1965,7 +2002,9 @@ noreturn void _menu(bool first_run) {
                 struct menu_entry *found_entry = NULL;
                 size_t found_index = 0;
                 find_entry_by_path(last_entry_path, menu_tree, 0, &found_entry, &found_index, true);
-                if (found_entry != NULL) {
+                // Restoring an entry with no tries left would have it booted
+                // for good, each boot remembering it anew.
+                if (found_entry != NULL && !entry_is_bad(found_entry)) {
                     selected_entry = found_index;
                     has_entry = true;
                 }
@@ -2030,6 +2069,25 @@ noreturn void _menu(bool first_run) {
             if (found_entry != NULL) {
                 selected_entry = found_index;
                 has_entry = true;
+            }
+        }
+    }
+#endif
+
+#if defined(UEFI)
+    // With no entry asked for, one with no tries left gives way to the first
+    // that has some, as Automatic Boot Assessment has the boot fall back.
+    if (!has_entry) {
+        struct menu_entry *first = NULL;
+        print_tree(0, 0, NULL, 0, 0, 0, menu_tree, &first, NULL, NULL);
+        if (first != NULL && entry_is_bad(first)) {
+            struct menu_entry *good = first_good_entry(menu_tree);
+            if (good != NULL) {
+                char path[MENU_PATH_MAX];
+                size_t pos = 0;
+                get_entry_path(good, path, sizeof(path), &pos);
+                struct menu_entry *found_entry = NULL;
+                find_entry_by_path(path, menu_tree, 0, &found_entry, &selected_entry, true);
             }
         }
     }

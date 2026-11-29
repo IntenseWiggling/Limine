@@ -11,6 +11,7 @@ from harness.ports import Drive, UEFI_PORTS
 from harness.report import Report, unescape
 from cases._common import entry, kernel_file, wait_panic
 from cases.linux import NON_X86, bzimage, stub, stub_report, x86_report
+from cases.menu import LIMINE_VENDOR, booted_cmdline
 from cases.multiboot import mb1_kernel, mb1_report, mb2_kernel, mb2_report
 from cases.tsc import SIM, build_cc
 from cases.uefi import probe_file, stored, uefi_boot, var_data, var_text
@@ -193,3 +194,54 @@ def bootcount_bios(t):
     m.stop()
     t.check('kernel+3-0.elf' in fat_names(disk, '/boot'), 'nothing renamed')
 
+
+def counted_kernels(t, **names):
+    """The Limine protocol executable under each of the names, in /boot."""
+    return {f'/boot/{name}': HostFile(kernel_file(t, 'full')) for name in names.values()}
+
+
+def kernel_entry(title, level=1):
+    return f'{"/" * level}{title}\n    protocol: limine\n    path: boot():/boot/{title.lower()}.elf\n' \
+           f'    cmdline: {title.lower()}\n'
+
+
+SELECTED = probe('Good', 'boot():/probe.efi', f'var:LoaderEntrySelected@{LOADER}')
+
+
+@check(ports=UEFI_PORTS, tags=['bootcount', 'menu'])
+def bootcount_bad_entry_passed_over(t):
+    """[spec] With no entry asked for, a first entry whose file has no tries
+    left is passed over for the first entry that is not so, wherever in the
+    menu, and LoaderEntrySelected names the entry booted. One with tries left
+    is booted as any other, and if all have none, so is the first."""
+    files = counted_kernels(t, a='a+0-3.elf')
+    for config, selected in (('timeout: 0\n' + kernel_entry('A') + SELECTED, 'Good'),
+                             ('timeout: 0\n' + kernel_entry('A') + '/Dir\n' + SELECTED.replace('/', '//'),
+                              'Dir.Good')):
+        m, disk = uefi_boot(t, config, files=files)
+        r = t.kernel_report(m, begin='B EFIPROBE')
+        t.expect_eq(var_text(r, 'LoaderEntrySelected'), selected, f'the entry booted, of {config!r}')
+        m.stop()
+        t.check('a+0-3.elf' in fat_names(disk, '/boot'), 'the file passed over is not renamed')
+
+    for files, expect, renamed in ((counted_kernels(t, a='a+2-1.elf'), 'a', 'a+1-2.elf'),
+                                   (counted_kernels(t, a='a+0-3.elf', b='b+0-1.elf'), 'a', 'a+0-4.elf')):
+        m, disk = uefi_boot(t, 'timeout: 0\n' + kernel_entry('A') + kernel_entry('B'), files=files)
+        t.expect_eq(booted_cmdline(t, m), expect, f'the entry booted with {sorted(files)}')
+        m.stop()
+        t.check(renamed in fat_names(disk, '/boot'), f'{renamed} is the attempt counted')
+
+
+@check(ports=UEFI_PORTS, tags=['bootcount', 'menu'])
+def bootcount_bad_entry_not_remembered(t):
+    """[intent] remember_last_entry does not restore an entry whose file has
+    no tries left, which each boot would otherwise remember anew, so
+    default_entry applies; it restores any other."""
+    config = ('timeout: 0\nremember_last_entry: yes\ndefault_entry: 3\n' + kernel_entry('A') + kernel_entry('B')
+              + kernel_entry('C'))
+    files = counted_kernels(t, a='a+0-3.elf', b='b.elf', c='c.elf')
+    for remembered, expect in (('A', 'c'), ('B', 'b')):
+        last = ('LimineLastBootedEntry', LIMINE_VENDOR, remembered.encode() + b'\0')
+        m, _ = uefi_boot(t, config, [last], files=files)
+        t.expect_eq(booted_cmdline(t, m), expect, f'the entry booted with {remembered} remembered')
+        m.stop()
