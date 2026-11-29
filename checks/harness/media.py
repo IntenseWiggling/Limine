@@ -275,6 +275,13 @@ class Disk:
         return path
 
 
+def fat_names(disk, directory='/', part=0):
+    """The names in a directory of a disk's FAT partition, sorted."""
+    offset = disk.parts[part].start_sector * disk.sector_size
+    out = _run([which('mdir'), '-i', f'{disk.path}@@{offset}', '-b', '::' + directory], env=_MTOOLS_ENV)
+    return sorted(line.rstrip('/').rsplit('/', 1)[-1] for line in out.decode().splitlines() if line)
+
+
 def random_guid():
     return str(uuid.uuid4()).upper()
 

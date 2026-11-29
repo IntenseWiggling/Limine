@@ -6,6 +6,13 @@
 
 bool uri_resolve(char *uri, char **resource, char **root, char **path, char **hash);
 
+#if defined(UEFI)
+// The volume the URI names, and the path on it, which like those of
+// uri_resolve() lasts until the next call. NULL where the URI is not valid or
+// names no volume, as a tftp one does not.
+struct volume *uri_volume(char *uri, char **path);
+#endif
+
 // uri_open resolves the URI, verifies the blake2b hash (if present) before
 // anything parses the bytes, gzip-decodes (if the resource is prefixed with
 // `$`), and returns a memfile (is_memfile=true, readall=true) whose payload

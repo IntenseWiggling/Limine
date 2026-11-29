@@ -98,6 +98,9 @@ struct volume *volume_get_by_bios_drive(int drive);
 #endif
 
 bool volume_read(struct volume *part, void *buffer, uint64_t loc, uint64_t count);
+#if defined(UEFI)
+void volume_forget_cache(struct volume *volume);
+#endif
 
 #define volume_iterate_parts(_VOLUME_, _BODY_) do {   \
     struct volume *_VOLUME = _VOLUME_;   \

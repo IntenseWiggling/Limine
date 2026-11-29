@@ -8,6 +8,7 @@
 #include <lib/libc.h>
 #include <lib/misc.h>
 #include <lib/term.h>
+#include <lib/bootcount.h>
 #include <lib/config.h>
 #include <lib/print.h>
 #include <lib/uri.h>
@@ -682,7 +683,8 @@ noreturn void linux_load(char *config, char *cmdline) {
         print("linux: Loading kernel `%#`...\n", kernel_path);
     }
 
-    if ((kernel_file = uri_open(kernel_path, MEMMAP_BOOTLOADER_RECLAIMABLE, false)) == NULL) {
+    char *counted_path = bootcount_use(kernel_path);
+    if ((kernel_file = uri_open(counted_path, MEMMAP_BOOTLOADER_RECLAIMABLE, false)) == NULL) {
         panic(true, "linux: failed to open kernel `%s`. Is the path correct?", kernel_path);
     }
 

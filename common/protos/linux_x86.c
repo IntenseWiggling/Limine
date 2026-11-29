@@ -9,6 +9,7 @@
 #include <lib/misc.h>
 #include <lib/real.h>
 #include <lib/term.h>
+#include <lib/bootcount.h>
 #include <lib/config.h>
 #include <lib/print.h>
 #include <lib/uri.h>
@@ -268,7 +269,7 @@ noreturn void linux_load(char *config, char *cmdline) {
         print("linux: Loading kernel `%#`...\n", kernel_path);
     }
 
-    if ((kernel_file = uri_open(kernel_path, MEMMAP_BOOTLOADER_RECLAIMABLE,
+    if ((kernel_file = uri_open(bootcount_use(kernel_path), MEMMAP_BOOTLOADER_RECLAIMABLE,
 #if defined(__i386__)
         false, NULL, NULL
 #else

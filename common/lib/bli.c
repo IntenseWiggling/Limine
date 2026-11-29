@@ -99,6 +99,7 @@ void init_bli(void) {
                         (1 << 1) | // Oneshot timeout control
                         (1 << 2) | // Default entry control
                         (1 << 3) | // Oneshot entry control
+                        (1 << 4) | // Boot counting
                         (1 << 13); // menu-disabled support
     gRT->set_variable(L"LoaderFeatures",
             &bli_vendor_guid,
@@ -291,6 +292,19 @@ void bli_set_selected_entry(const char *path) {
             EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
             (len + 1) * sizeof(wchar_t),
             wide_path);
+}
+
+// Volatile, so that it is only there for the boot it is about.
+void bli_set_boot_count_path(const uint16_t *path) {
+    size_t len = 0;
+    while (path[len] != 0) {
+        len++;
+    }
+    gRT->set_variable(L"LoaderBootCountPath",
+            &bli_vendor_guid,
+            EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS,
+            (len + 1) * sizeof(uint16_t),
+            (void *)path);
 }
 
 #endif

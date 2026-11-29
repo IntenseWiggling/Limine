@@ -75,6 +75,12 @@ static bool cache_block(struct volume *volume, uint64_t block) {
     return true;
 }
 
+#if defined(UEFI)
+void volume_forget_cache(struct volume *volume) {
+    volume->cache_status = CACHE_NOT_READY;
+}
+#endif
+
 bool volume_read(struct volume *volume, void *buffer, uint64_t loc, uint64_t count) {
     if (volume->pxe) {
         panic(false, "Attempted volume_read() on pxe");

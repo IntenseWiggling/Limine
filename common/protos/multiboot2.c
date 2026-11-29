@@ -9,6 +9,7 @@
 #include <lib/libc.h>
 #include <lib/elf.h>
 #include <lib/misc.h>
+#include <lib/bootcount.h>
 #include <lib/config.h>
 #include <lib/print.h>
 #include <lib/uri.h>
@@ -115,7 +116,7 @@ noreturn void multiboot2_load(char *config, char* cmdline) {
         print("multiboot2: Loading executable `%#`...\n", kernel_path);
     }
 
-    if ((kernel_file = uri_open(kernel_path, MEMMAP_KERNEL_AND_MODULES, false
+    if ((kernel_file = uri_open(bootcount_use(kernel_path), MEMMAP_KERNEL_AND_MODULES, false
 #if defined(__i386__)
         , NULL, NULL
 #endif

@@ -17,13 +17,18 @@
 #include <compress/gzip.h>
 
 static bool optional_resource = false;
+// Set where a URI is only looked into, for errors to be left to its opening.
+static bool silent = false;
 
-// Only returns for an optional resource, which the caller then backs out of.
+// Only returns for an optional resource or a silent look, which the caller
+// then backs out of.
 #define URI_ERROR(FMT, ...) do { \
-    if (!optional_resource) { \
-        panic(true, FMT, ##__VA_ARGS__); \
+    if (!silent) { \
+        if (!optional_resource) { \
+            panic(true, FMT, ##__VA_ARGS__); \
+        } \
+        print(FMT "\n", ##__VA_ARGS__); \
     } \
-    print(FMT "\n", ##__VA_ARGS__); \
 } while (0)
 
 // A URI takes the form of: resource(root):/path#hash
@@ -161,34 +166,6 @@ static struct volume *volume_by_coord(bool optical, int drive, int partition) {
     return volume;
 }
 
-static struct file_handle *uri_hdd_dispatch(char *loc, char *path) {
-    int drive, partition;
-
-    if (!parse_bios_partition(loc, &drive, &partition))
-        return NULL;
-
-    struct volume *volume = volume_by_coord(false, drive, partition);
-
-    if (volume == NULL)
-        return NULL;
-
-    return fopen(volume, path);
-}
-
-static struct file_handle *uri_odd_dispatch(char *loc, char *path) {
-    int drive, partition;
-
-    if (!parse_bios_partition(loc, &drive, &partition))
-        return NULL;
-
-    struct volume *volume = volume_by_coord(true, drive, partition);
-
-    if (volume == NULL)
-        return NULL;
-
-    return fopen(volume, path);
-}
-
 static struct volume *volume_by_guid_str(char *guid_str) {
     struct guid guid;
     if (!string_to_guid_mixed(&guid, guid_str)) {
@@ -203,30 +180,51 @@ static struct volume *volume_by_guid_str(char *guid_str) {
     return volume;
 }
 
-static struct file_handle *uri_guid_dispatch(char *guid_str, char *path) {
-    struct volume *volume = volume_by_guid_str(guid_str);
-    if (volume == NULL && connect_all()) {
-        volume = volume_by_guid_str(guid_str);
-    }
-
-    if (volume == NULL) {
-        return NULL;
-    }
-
-    return fopen(volume, path);
+static bool is_volume_resource(const char *resource) {
+    return strcmp(resource, "hdd") == 0 || strcmp(resource, "odd") == 0
+        || strcmp(resource, "boot") == 0 || strcmp(resource, "guid") == 0
+        || strcmp(resource, "uuid") == 0 || strcmp(resource, "fslabel") == 0;
 }
 
-static struct file_handle *uri_fslabel_dispatch(char *fslabel, char *path) {
-    struct volume *volume = volume_get_by_fslabel(fslabel);
+// The volume a resource other than tftp names, boot being one only where not
+// booted off PXE.
+static struct volume *resource_volume(const char *resource, char *root) {
+    if (strcmp(resource, "hdd") == 0 || strcmp(resource, "odd") == 0) {
+        int drive, partition;
+        if (!parse_bios_partition(root, &drive, &partition)) {
+            return NULL;
+        }
+        return volume_by_coord(strcmp(resource, "odd") == 0, drive, partition);
+    }
+
+    if (strcmp(resource, "boot") == 0) {
+        int partition;
+        if (root[0] != '\0') {
+            uint64_t val = strtoui(root, NULL, 10);
+            if (val > 256) {
+                URI_ERROR("Partition number outside range 0-256");
+                return NULL;
+            }
+            partition = val;
+        } else {
+            partition = boot_volume->partition;
+        }
+        return volume_get_by_coord(boot_volume->is_optical, boot_volume->index, partition);
+    }
+
+    if (strcmp(resource, "fslabel") == 0) {
+        struct volume *volume = volume_get_by_fslabel(root);
+        if (volume == NULL && connect_all()) {
+            volume = volume_get_by_fslabel(root);
+        }
+        return volume;
+    }
+
+    struct volume *volume = volume_by_guid_str(root);
     if (volume == NULL && connect_all()) {
-        volume = volume_get_by_fslabel(fslabel);
+        volume = volume_by_guid_str(root);
     }
-
-    if (volume == NULL) {
-        return NULL;
-    }
-
-    return fopen(volume, path);
+    return volume;
 }
 
 static struct file_handle *uri_tftp_dispatch(char *root, char *path) {
@@ -248,30 +246,27 @@ static struct file_handle *uri_tftp_dispatch(char *root, char *path) {
     return ret;
 }
 
-static struct file_handle *uri_boot_dispatch(char *s_part, char *path) {
-    if (boot_volume->pxe)
-        return uri_tftp_dispatch(s_part, path);
+#if defined(UEFI)
+struct volume *uri_volume(char *uri, char **path) {
+    bool saved_silent = silent;
+    silent = true;
 
-    int partition;
-
-    if (s_part[0] != '\0') {
-        uint64_t val = strtoui(s_part, NULL, 10);
-        if (val > 256) {
-            URI_ERROR("Partition number outside range 0-256");
-            return NULL;
+    struct volume *volume = NULL;
+    char *resource = NULL, *root = NULL, *hash = NULL;
+    if (uri_resolve(uri, &resource, &root, path, &hash)) {
+        if (*resource == '$') {
+            resource++;
         }
-        partition = val;
-    } else {
-        partition = boot_volume->partition;
+        if (is_volume_resource(resource)
+         && !(strcmp(resource, "boot") == 0 && boot_volume->pxe)) {
+            volume = resource_volume(resource, root);
+        }
     }
 
-    struct volume *volume = volume_get_by_coord(boot_volume->is_optical,
-                                                boot_volume->index, partition);
-    if (volume == NULL)
-        return NULL;
-
-    return fopen(volume, path);
+    silent = saved_silent;
+    return volume;
 }
+#endif
 
 // Release a range of memory previously reserved with memmap_alloc_range.
 // Works for both low and high addresses, unlike pmm_free which truncates
@@ -372,20 +367,11 @@ struct file_handle *uri_open(char *uri, uint32_t type, bool allow_high_mem
         resource++;
     }
 
-    if (!strcmp(resource, "hdd")) {
-        raw = uri_hdd_dispatch(root, path);
-    } else if (!strcmp(resource, "odd")) {
-        raw = uri_odd_dispatch(root, path);
-    } else if (!strcmp(resource, "boot")) {
-        raw = uri_boot_dispatch(root, path);
-    } else if (!strcmp(resource, "guid")) {
-        raw = uri_guid_dispatch(root, path);
-    } else if (!strcmp(resource, "uuid")) {
-        raw = uri_guid_dispatch(root, path);
-    } else if (!strcmp(resource, "fslabel")) {
-        raw = uri_fslabel_dispatch(root, path);
-    } else if (!strcmp(resource, "tftp")) {
+    if (!strcmp(resource, "tftp") || (!strcmp(resource, "boot") && boot_volume->pxe)) {
         raw = uri_tftp_dispatch(root, path);
+    } else if (is_volume_resource(resource)) {
+        struct volume *volume = resource_volume(resource, root);
+        raw = volume != NULL ? fopen(volume, path) : NULL;
     } else {
         URI_ERROR("Resource `%s` not valid.", resource);
         return NULL;

@@ -461,6 +461,56 @@ such resources, the hash covers the whole file as stored on disk (its
 compressed bytes, including anything after the gzip data), not the decompressed
 data. The hash is checked before the data is decompressed.
 
+## Boot counting
+
+On UEFI, Limine supports the boot counting of systemd's
+[Automatic Boot Assessment](https://systemd.io/AUTOMATIC_BOOT_ASSESSMENT/)
+(as of systemd 258) for the file an entry boots: the `path` of the Linux,
+Limine, multiboot1, multiboot2, and EFI Chainload protocols. Modules and other
+files are not counted.
+
+The counters are part of the file's name, as the "Boot counting" section of the
+UAPI.1 Boot Loader Specification has them: a `+`, the number of tries left,
+and optionally a `-` and the number of tries done, right before the extension,
+or at the end of a name without one. `vmlinuz-6.12+3-0.efi` has 3 tries left
+and none done, as has `vmlinuz-6.12+3.efi`.
+
+The entry names the file without its counters:
+```
+/Arch Linux
+    protocol: efi
+    path: boot():/EFI/Linux/arch.efi
+```
+
+If `/EFI/Linux/arch.efi` exists, it is booted and nothing is counted.
+Otherwise, a file of that directory named `arch+<left>.efi` or
+`arch+<left>-<done>.efi` is booted in its place, the first one found if there
+are several. The name is matched case sensitively, and a counter of more than 9
+digits is not one.
+
+Before booting such a file, Limine renames it to count the attempt: the tries
+left go down by one, unless already 0, and the tries done go up by one, so that
+`arch+3-0.efi` becomes `arch+2-1.efi`. Each counter keeps its number of
+digits, the tries done staying at the highest number these can hold. Limine
+then sets the Boot Loader Interface's `LoaderBootCountPath` EFI variable to
+the file's new path, from which `systemd-bless-boot` finds the file once the
+boot has succeeded, and removes the counters from its name. For this the file
+must be on the EFI system partition or on the Extended Boot Loader partition,
+as those are where `systemd-bless-boot` looks for it.
+
+A file with no tries left is still booted when its entry is, and still
+renamed.
+
+The file is found and renamed with the firmware's filesystem driver, so it
+must be on a FAT filesystem in a partition. If it cannot be renamed, such as on
+a read-only medium, it is booted under the name it has, and
+`LoaderBootCountPath` is not set. A hash appended to the path covers the
+file's contents alone, and holds whatever the counters are, and measured boot
+measures the path as the entry gives it.
+
+On BIOS there is no boot counting: a file with counters in its name is not
+found under the name without them.
+
 ## Macros
 
 Macros are strings that can be arbitrarily assigned to represent other strings.

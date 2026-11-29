@@ -4,6 +4,7 @@
 #include <protos/chainload.h>
 #include <lib/part.h>
 #include <lib/guid.h>
+#include <lib/bootcount.h>
 #include <lib/config.h>
 #include <lib/misc.h>
 #include <lib/acpi.h>
@@ -485,7 +486,7 @@ noreturn void chainload(char *config, char *cmdline) {
     secure_boot_active = false;
 
     struct file_handle *image;
-    if ((image = uri_open(image_path, MEMMAP_RESERVED, false
+    if ((image = uri_open(bootcount_use(image_path), MEMMAP_RESERVED, false
 #if defined(__i386__)
         , NULL, NULL
 #endif

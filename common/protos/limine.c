@@ -6,6 +6,7 @@
 #include <lib/elf.h>
 #include <lib/misc.h>
 #include <lib/acpi.h>
+#include <lib/bootcount.h>
 #include <lib/config.h>
 #include <lib/time.h>
 #include <lib/pe.h>
@@ -622,7 +623,7 @@ noreturn void limine_load(char *config, char *cmdline) {
     }
 
     struct file_handle *kernel_file;
-    if ((kernel_file = uri_open(kernel_path, MEMMAP_BOOTLOADER_RECLAIMABLE, false
+    if ((kernel_file = uri_open(bootcount_use(kernel_path), MEMMAP_BOOTLOADER_RECLAIMABLE, false
 #if defined(__i386__)
         , NULL, NULL
 #endif
